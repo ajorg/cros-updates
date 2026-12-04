@@ -9,15 +9,15 @@ from the environment because it's intended to be used in AWS Lambda, at least
 in this form here.
 
 TABLE_NAME should contain the name of a DynamoDB table to store known version
-information for your Chromebooks.
+information for your devices.
 
 TOPIC_ARN should contain the ARN of an SNS topic to send notifications to (you
 can subscribe to SMS notifications).
 
-CHROMEBOOKS_JSON should contain a JSON document describing the Chromebooks you
-want queried.
+DEVICES_JSON should contain a JSON document describing the devices you want
+queried.
 
-The format of CHROMEBOOKS_JSON is like this, so that you can query many:
+The format of DEVICES_JSON is like this, so that you can query many:
 [
   {
     "appid": "{92A7272A-834A-47A3-9112-E8FD55831660}",
@@ -53,8 +53,8 @@ EOL_XPATH = f".//updatecheck[@{EOL_ATTRIB}]"
 SECONDS_IN_DAY = 24 * 60 * 60
 
 # Default this to something valid for testing
-CHROMEBOOKS_JSON = (
-    environ.get("CHROMEBOOKS_JSON")
+DEVICES_JSON = (
+    environ.get("DEVICES_JSON")
     or """[
   {
     "appid": "{92A7272A-834A-47A3-9112-E8FD55831660}",
@@ -70,7 +70,7 @@ CHROMEBOOKS_JSON = (
   }
 ]"""
 )
-CHROMEBOOKS = json.loads(CHROMEBOOKS_JSON)
+DEVICES = json.loads(DEVICES_JSON)
 
 if __name__ != "__main__":
     # Only connect to AWS when used as a module
@@ -94,10 +94,10 @@ for url in (
     with urlopen(url) as RECOVERY2_JSON:
         RECOVERY.extend(json.load(RECOVERY2_JSON))
 
-for CHROMEBOOK in CHROMEBOOKS:
+for DEVICE in DEVICES:
     for RECORD in RECOVERY:
-        if re.fullmatch(RECORD["hwidmatch"], CHROMEBOOK["hardware_class"]):
-            CHROMEBOOK["name"] = RECORD["name"]
+        if re.fullmatch(RECORD["hwidmatch"], DEVICE["hardware_class"]):
+            DEVICE["name"] = RECORD["name"]
             break
 
 
@@ -139,25 +139,25 @@ class UpdateResponse:
 
 def lambda_handler(event, context):
     """AWS Lambda Handler"""
-    for chromebook in CHROMEBOOKS:
+    for device in DEVICES:
         item = TABLE.get_item(
             Key={
-                k: v for k, v in chromebook.items() if k in ("appid", "hardware_class")
+                k: v for k, v in device.items() if k in ("appid", "hardware_class")
             }
         )
         print(json.dumps(item.get("Item"), sort_keys=True))
-        item = item.get("Item", chromebook)
+        item = item.get("Item", device)
         response = request_update(
             **(
                 {
-                    k: chromebook[k]
+                    k: device[k]
                     for k in ("appid", "track", "board", "hardware_class")
                 }
             )
         )
 
-        name = chromebook.get(
-            "name", chromebook["hardware_class"].split()[0].lower().capitalize()
+        name = device.get(
+            "name", device["hardware_class"].split()[0].lower().capitalize()
         )
         print(
             json.dumps(
@@ -181,17 +181,17 @@ def lambda_handler(event, context):
 
 
 if __name__ == "__main__":
-    for chromebook in CHROMEBOOKS:
+    for device in DEVICES:
         response = request_update(
             **(
                 {
-                    k: chromebook[k]
+                    k: device[k]
                     for k in ("appid", "track", "board", "hardware_class")
                 }
             )
         )
-        name = chromebook.get(
-            "name", chromebook["hardware_class"].split()[0].lower().capitalize()
+        name = device.get(
+            "name", device["hardware_class"].split()[0].lower().capitalize()
         )
         print(
             json.dumps(
