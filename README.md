@@ -1,6 +1,13 @@
 # cros-updates
 Notify of Chrome OS Updates
 
+**Update:** Googlebooks too. Googlebook OS is Android, so instead of Omaha this
+checks in the way Google Play services does, as a device running a build Google
+doesn't know. Google then offers a full update to the newest build, even one
+still in staged rollout. Describe a Googlebook in `devices.json` by the
+brand/product/device its build fingerprint starts with (`Lenovo/ruby/ruby`).
+Updates come as `Lenovo Googlebook 15 updated from CL3B.260622.286.R2 to CL3B.260622.301.R2`.
+
 **Update:** The Chrome version is back in the metadata, and I've added a feature to lookup the product name so that updates come as `Samsung Galaxy Chromebook updated to 103.0.5060.132` instead of `Kohaku-jpzq updated to 14816.131.0`.
 
 ~~**Update:** Google broke this around 2pm Pacific on September 22, 2020 by removing most of the metadata from the response.

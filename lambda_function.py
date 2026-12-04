@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) Andrew Jorgensen. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Sends notifications of Chrome OS updates
+"""Sends notifications of Chrome OS and Googlebook OS updates
 
 Uses the same update service API that a Chromebook uses to check what the
 latest version is for a particular update channel / track. Reads configuration
@@ -26,15 +26,22 @@ The format of DEVICES_JSON is like this, so that you can query many:
     "hardware_class": "KEVIN D25-A3E-B2A-O8Y"
   }
 ]
+
+A Googlebook is described by the brand/product/device its build fingerprint
+starts with, like {"fingerprint": "Lenovo/ruby/ruby"}.
 """
 from os import environ
 
 # requests is neat and trendy, but it's not in the standard library, so...
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 from datetime import date
 import json
 import re
+import csv
+from io import TextIOWrapper
+from struct import pack, unpack_from
+from types import SimpleNamespace
 
 import boto3
 
@@ -84,6 +91,99 @@ if __name__ != "__main__":
         or "arn:aws:sns:us-west-2:246745595609:cros-updates"
     )
     TOPIC = boto3.resource("sns").Topic(TOPIC_ARN)
+
+# Googlebooks check in with Google Play services, which speaks protobuf
+CHECKIN_URL = "https://android.googleapis.com/checkin"
+# SHA-1 of nothing: we hold no settings, so we're sent them all
+EMPTY_DIGEST = b"1-da39a3ee5e6b4b0d3255bfef95601890afd80709"
+SUPPORTED_DEVICES = "https://storage.googleapis.com/play_public/supported_devices.csv"
+
+
+def varint(value):
+    """Encode an int for protobuf, seven bits at a time, low bits first"""
+    if value < 0x80:
+        return bytes([value])
+    return bytes([value & 0x7F | 0x80]) + varint(value >> 7)
+
+
+def field(number, data):
+    """Encode a protobuf field of bytes (ours are all under 128 long)"""
+    return bytes([number << 3 | 2, len(data)]) + data
+
+
+def setting(reply, name):
+    """Get a setting from a checkin reply: its name, 0x12, length, value"""
+    value = reply.partition(name + b"\x12")[2]
+    return value[1 : value[0] + 1]
+
+
+def googlebook_name(fingerprint):
+    """Look up a Googlebook's name in Google Play's supported devices"""
+    brand, _, device = fingerprint.split("/")
+    wanted = brand.casefold(), device  # brands vary in case, like ASUS
+    with urlopen(SUPPORTED_DEVICES) as response:
+        for row in csv.DictReader(TextIOWrapper(response, "utf-16")):
+            if (row["Retail Branding"].casefold(), row["Device"]) == wanted:
+                return row["Marketing Name"]
+
+
+def request_checkin(fingerprint, item):
+    """Check in as a Googlebook running a build Google doesn't know
+
+    Google offers it a full update to the newest build, even one still in
+    staged rollout. The identity Google gives us is kept in item, so we check
+    in as the same device every time.
+    """
+    android_id = int(item.get("android_id", 0))
+    token = int(item.get("security_token", 0))
+    # Each protobuf field starts with its number << 3 | its type: 0 for a
+    # varint, 1 for 8 bytes, or 2 for a length and that many bytes
+    build = (
+        field(1, f"{fingerprint}:0/0/0:user/release-keys".encode())
+        + bytes([7 << 3, 0])  # build time 0, so no build is too old to offer
+        + field(9, fingerprint.split("/")[2].encode())
+    )
+    request = (
+        bytes([2 << 3])
+        + varint(android_id)
+        + pack("<BQ", 13 << 3 | 1, token)
+        + field(3, EMPTY_DIGEST)
+        + field(4, field(1, build))
+        + bytes([14 << 3, 3])  # checkin protocol version 3
+        # Not in any public .proto, but like "Check for update" it gets a
+        # build that's still in staged rollout, whatever the device
+        + varint(29 << 3)
+        + b"\x01"
+    )
+    headers = {"Content-Type": "application/x-protobuffer"}
+    with urlopen(Request(CHECKIN_URL, request, headers)) as response:
+        reply = response.read()
+
+    # Our android_id comes as a setting, and again as field 7 just before the
+    # security token, field 8. Stored as strings, they still print as JSON.
+    android_id = int(setting(reply, b"android_id"))
+    fields_7_8 = pack("<BQB", 7 << 3 | 1, android_id, 8 << 3 | 1)
+    (token,) = unpack_from("<Q", reply, reply.index(fields_7_8) + len(fields_7_8))
+    item |= {"android_id": str(android_id), "security_token": str(token)}
+
+    # The new build's fingerprint is in the update's metadata, which comes
+    # first in the zip, so we needn't download gigabytes to read it
+    url = setting(reply, b"update_url").decode()
+    with urlopen(Request(url, headers={"Range": "bytes=0-2047"})) as response:
+        metadata = response.read()
+    # post-build is a fingerprint: brand/product/device:release/build/...
+    version = metadata.partition(b"post-build=")[2].split(b"/")[3].decode()
+    return SimpleNamespace(version=version, eol=None)
+
+
+# Googlebooks are kept in the table by their fingerprint
+for DEVICE in DEVICES:
+    if "fingerprint" in DEVICE:
+        DEVICE |= {
+            "appid": "googlebook",
+            "hardware_class": DEVICE["fingerprint"],
+            "name": googlebook_name(DEVICE["fingerprint"]),
+        }
 
 # Get chromebook names from the recovery table
 RECOVERY = []
@@ -147,14 +247,17 @@ def lambda_handler(event, context):
         )
         print(json.dumps(item.get("Item"), sort_keys=True))
         item = item.get("Item", device)
-        response = request_update(
-            **(
-                {
-                    k: device[k]
-                    for k in ("appid", "track", "board", "hardware_class")
-                }
+        if "fingerprint" in device:
+            response = request_checkin(device["fingerprint"], item)
+        else:
+            response = request_update(
+                **(
+                    {
+                        k: device[k]
+                        for k in ("appid", "track", "board", "hardware_class")
+                    }
+                )
             )
-        )
 
         name = device.get(
             "name", device["hardware_class"].split()[0].lower().capitalize()
@@ -182,14 +285,17 @@ def lambda_handler(event, context):
 
 if __name__ == "__main__":
     for device in DEVICES:
-        response = request_update(
-            **(
-                {
-                    k: device[k]
-                    for k in ("appid", "track", "board", "hardware_class")
-                }
+        if "fingerprint" in device:
+            response = request_checkin(device["fingerprint"], {})
+        else:
+            response = request_update(
+                **(
+                    {
+                        k: device[k]
+                        for k in ("appid", "track", "board", "hardware_class")
+                    }
+                )
             )
-        )
         name = device.get(
             "name", device["hardware_class"].split()[0].lower().capitalize()
         )
