@@ -25,14 +25,14 @@ things missing from this project, like a minimal IAM policy or a CDK script to
 set it all up. Cut an issue or send a pull request if you want to help improve
 anything, or I may get around to it eventually.
 
-The project includes example Chromebook data and environment configuration.
+The project includes example device data and environment configuration.
 
 ```sh
 aws lambda update-function-configuration \
-  --function-name cros-updates \
+  --function-name CrOS-UpdateQuery \
   --environment "$(
     jq -c \
-      --arg chromebooks_json "$(jq -c . chromebooks.json)" \
-      '.Variables.CHROMEBOOKS_JSON = $chromebooks_json' \
+      --arg devices_json "$(jq -c . devices.json)" \
+      '.Variables.DEVICES_JSON = $devices_json' \
       environment.json)"
 ```
