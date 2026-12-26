@@ -1,6 +1,8 @@
 # cros-updates
 Notify of Chrome OS Updates
 
+**Update:** This now works for Android devices too, including Googlebooks.
+
 **Update:** The Chrome version is back in the metadata, and I've added a feature to lookup the product name so that updates come as `Samsung Galaxy Chromebook updated to 103.0.5060.132` instead of `Kohaku-jpzq updated to 14816.131.0`.
 
 ~~**Update:** Google broke this around 2pm Pacific on September 22, 2020 by removing most of the metadata from the response.

@@ -40,5 +40,8 @@
     "track": "stable-channel",
     "board": "reven-signed-mp-v2keys",
     "hardware_class": "REVEN-ANAE A6A-A7I"
+  },
+  {
+    "fingerprint": "Lenovo/ruby/ruby"
   }
 ]
