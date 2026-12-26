@@ -9,7 +9,7 @@ from the environment because it's intended to be used in AWS Lambda, at least
 in this form here.
 
 TABLE_NAME should contain the name of a DynamoDB table to store known version
-information for your devices.
+information for your devices. Its key is a string named id.
 
 TOPIC_ARN should contain the ARN of an SNS topic to send notifications to (you
 can subscribe to SMS notifications).
@@ -74,7 +74,7 @@ DEVICES = json.loads(DEVICES_JSON)
 
 if __name__ != "__main__":
     # Only connect to AWS when used as a module
-    TABLE_NAME = environ.get("TABLE_NAME") or "cros-updates"
+    TABLE_NAME = environ.get("TABLE_NAME") or "device-updates"
     TABLE = boto3.resource("dynamodb").Table(TABLE_NAME)
 
     TOPIC_ARN = (
@@ -95,6 +95,7 @@ for url in (
         RECOVERY.extend(json.load(RECOVERY2_JSON))
 
 for DEVICE in DEVICES:
+    DEVICE["id"] = DEVICE["hardware_class"]
     for RECORD in RECOVERY:
         if re.fullmatch(RECORD["hwidmatch"], DEVICE["hardware_class"]):
             DEVICE["name"] = RECORD["name"]
@@ -140,11 +141,7 @@ class UpdateResponse:
 def lambda_handler(event, context):
     """AWS Lambda Handler"""
     for device in DEVICES:
-        item = TABLE.get_item(
-            Key={
-                k: v for k, v in device.items() if k in ("appid", "hardware_class")
-            }
-        )
+        item = TABLE.get_item(Key={"id": device["id"]})
         print(json.dumps(item.get("Item"), sort_keys=True))
         item = item.get("Item", device)
         response = request_update(
@@ -156,9 +153,7 @@ def lambda_handler(event, context):
             )
         )
 
-        name = device.get(
-            "name", device["hardware_class"].split()[0].lower().capitalize()
-        )
+        name = device.get("name", device["id"].split()[0].lower().capitalize())
         print(
             json.dumps(
                 {"name": name, "version": response.version, "eol": str(response.eol)}
@@ -190,9 +185,7 @@ if __name__ == "__main__":
                 }
             )
         )
-        name = device.get(
-            "name", device["hardware_class"].split()[0].lower().capitalize()
-        )
+        name = device.get("name", device["id"].split()[0].lower().capitalize())
         print(
             json.dumps(
                 {"name": name, "version": response.version, "eol": str(response.eol)}
